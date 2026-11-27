@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/SC-Bridge/sc-companion/internal/events"
@@ -68,6 +69,19 @@ func (s *Store) migrate() error {
 		);
 
 		INSERT OR IGNORE INTO sync_cursor (id, last_event_id) VALUES (1, 0);
+
+		-- Continuous telemetry state (shields, fuel, FPS, ...), periodically
+		-- sampled and pruned — deliberately NOT the events table. A frame
+		-- arrives many times a second; an occurrence happens once. See
+		-- docs/telemetry-bridge/design.md § Telemetry: discrete events vs.
+		-- continuous state.
+		CREATE TABLE IF NOT EXISTS telemetry_snapshots (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			captured_at TEXT    NOT NULL,
+			data_json   TEXT    NOT NULL
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_telemetry_snapshots_captured_at ON telemetry_snapshots(captured_at);
 	`)
 	return err
 }
@@ -129,6 +143,44 @@ func (s *Store) UnsyncedEvents(limit int) ([]StoredEvent, error) {
 	return out, rows.Err()
 }
 
+// EventsSince returns events captured at or after since, newest first,
+// bounded to limit rows. When types is non-empty, only those types are
+// returned. This is the "what happened recently" query for local API
+// consumers — independent of the sync allowlist, which only governs what
+// reaches SC Bridge, never what a local app can see locally.
+func (s *Store) EventsSince(since time.Time, types []string, limit int) ([]StoredEvent, error) {
+	query := "SELECT id, type, source, timestamp, data_json FROM events WHERE timestamp >= ?"
+	args := []any{since.UTC().Format(time.RFC3339Nano)}
+
+	if len(types) > 0 {
+		placeholders := make([]string, len(types))
+		for i, t := range types {
+			placeholders[i] = "?"
+			args = append(args, t)
+		}
+		query += " AND type IN (" + strings.Join(placeholders, ",") + ")"
+	}
+
+	query += " ORDER BY id DESC LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []StoredEvent
+	for rows.Next() {
+		var e StoredEvent
+		if err := rows.Scan(&e.ID, &e.Type, &e.Source, &e.Timestamp, &e.DataJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // MarkSynced marks events as synced up to the given ID.
 func (s *Store) MarkSynced(upToID int64) error {
 	_, err := s.db.Exec("UPDATE events SET synced = 1 WHERE id <= ? AND synced = 0", upToID)
@@ -169,6 +221,61 @@ type StoredEvent struct {
 	Source    string
 	Timestamp string
 	DataJSON  string
+}
+
+// InsertTelemetrySnapshot stores a periodic sample of continuous telemetry
+// state (already flattened to JSON by the caller — this package stays
+// agnostic of the telemetry schema). Unlike InsertEvent, this is a sample,
+// not a durable occurrence — PruneTelemetrySnapshotsOlderThan is expected to
+// run alongside it so this table stays bounded.
+func (s *Store) InsertTelemetrySnapshot(capturedAt time.Time, dataJSON string) error {
+	_, err := s.db.Exec(
+		"INSERT INTO telemetry_snapshots (captured_at, data_json) VALUES (?, ?)",
+		capturedAt.UTC().Format(time.RFC3339Nano), dataJSON,
+	)
+	return err
+}
+
+// PruneTelemetrySnapshotsOlderThan deletes telemetry snapshot rows captured
+// before the given cutoff, keeping the table bounded regardless of how long
+// the app has been running.
+func (s *Store) PruneTelemetrySnapshotsOlderThan(cutoff time.Time) error {
+	_, err := s.db.Exec(
+		"DELETE FROM telemetry_snapshots WHERE captured_at < ?",
+		cutoff.UTC().Format(time.RFC3339Nano),
+	)
+	return err
+}
+
+// TelemetrySnapshotsSince returns telemetry snapshots captured at or after
+// the given time, oldest first — the "recent history" a local app asks for
+// on reconnect.
+func (s *Store) TelemetrySnapshotsSince(since time.Time) ([]StoredTelemetrySnapshot, error) {
+	rows, err := s.db.Query(
+		"SELECT id, captured_at, data_json FROM telemetry_snapshots WHERE captured_at >= ? ORDER BY id",
+		since.UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []StoredTelemetrySnapshot
+	for rows.Next() {
+		var snap StoredTelemetrySnapshot
+		if err := rows.Scan(&snap.ID, &snap.CapturedAt, &snap.DataJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, snap)
+	}
+	return out, rows.Err()
+}
+
+// StoredTelemetrySnapshot represents a telemetry_snapshots row from the database.
+type StoredTelemetrySnapshot struct {
+	ID         int64
+	CapturedAt string
+	DataJSON   string
 }
 
 // mapToJSON converts a map to a simple JSON string without importing encoding/json.

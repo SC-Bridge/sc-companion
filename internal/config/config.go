@@ -18,13 +18,46 @@ type Config struct {
 	APIToken       string `yaml:"api_token"`
 	Environment    string `yaml:"environment"`
 	MinimizeToTray bool   `yaml:"minimize_to_tray"`
+
+	// TelemetryEnabled toggles the local GameTelemetryService client. Left
+	// on by default — the client retries quietly in the background and is a
+	// no-op cost when the service isn't there (see internal/telemetry).
+	TelemetryEnabled bool   `yaml:"telemetry_enabled"`
+	TelemetryHost    string `yaml:"telemetry_host"`
+	TelemetryPort    int    `yaml:"telemetry_port"`
+
+	// LocalAPIEnabled toggles the local HTTP+WebSocket server other local
+	// apps (SC-HUD, a future SteamDeck app) read from. Bound to 127.0.0.1
+	// only — not configurable, see docs/telemetry-bridge/design.md.
+	LocalAPIEnabled bool `yaml:"local_api_enabled"`
+	LocalAPIPort    int  `yaml:"local_api_port"`
+
+	// LocalAPIHazardousActionsEnabled gates the handful of hazardous
+	// TriggerGameAction names (self-destruct, eject, mass door/port unlock)
+	// behind the arm/confirm flow in internal/localapi. Off by default.
+	LocalAPIHazardousActionsEnabled bool `yaml:"local_api_hazardous_actions_enabled"`
+
+	// OTELEnabled toggles the generic OTLP exporter — off by default, every
+	// user gets it, points at whatever collector the player configures.
+	OTELEnabled  bool              `yaml:"otel_enabled"`
+	OTELEndpoint string            `yaml:"otel_endpoint"`
+	OTELHeaders  map[string]string `yaml:"otel_headers"`
 }
 
 // Default returns a config with sensible defaults.
 func Default() *Config {
 	return &Config{
-		APIEndpoint: "https://scbridge.app/api",
-		Environment: "production",
+		APIEndpoint:      "https://scbridge.app/api",
+		Environment:      "production",
+		TelemetryEnabled: true,
+		TelemetryHost:    "127.0.0.1",
+		TelemetryPort:    2942,
+
+		LocalAPIEnabled:                 true,
+		LocalAPIPort:                    7942,
+		LocalAPIHazardousActionsEnabled: false,
+
+		OTELEnabled: false,
 	}
 }
 

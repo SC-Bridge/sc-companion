@@ -7,8 +7,8 @@ import (
 
 // Event represents a parsed game event from the log tailer.
 type Event struct {
-	Type      string            // e.g. "ship_boarded", "contract_accepted", "funds_changed"
-	Source    string            // "log"
+	Type      string // e.g. "ship_boarded", "contract_accepted", "funds_changed"
+	Source    string // "log"
 	Timestamp time.Time
 	Data      map[string]string // key-value pairs specific to the event type
 }
@@ -20,9 +20,9 @@ var SyncWorthyTypes = map[string]bool{
 	"player_login":  true,
 	"server_joined": true,
 	// Ship activity
-	"ship_boarded":   true,
-	"ship_exited":    true,
-	"insurance_claim": true,
+	"ship_boarded":             true,
+	"ship_exited":              true,
+	"insurance_claim":          true,
 	"insurance_claim_complete": true,
 	// Mission lifecycle
 	"contract_accepted":  true,
@@ -30,12 +30,17 @@ var SyncWorthyTypes = map[string]bool{
 	"contract_failed":    true,
 	"mission_ended":      true,
 	// Location (heartbeat enrichment)
-	"location_change":       true,
-	"jurisdiction_entered":  true,
+	"location_change":      true,
+	"jurisdiction_entered": true,
 	// Economy
 	"money_sent":           true,
 	"fined":                true,
 	"transaction_complete": true,
+	// Economy (telemetry-sourced) — see
+	// docs/telemetry-bridge/plans/07-sync-allowlist-telemetry-types.md.
+	// crime_stat deliberately NOT here: unconfirmed on LIVE's wire schema,
+	// see docs/telemetry-bridge/findings.md.
+	"telemetry_uec_balance_changed": true,
 }
 
 // IsSyncWorthy returns true if this event type should be synced to the API.
@@ -132,6 +137,7 @@ func EventCategories() []EventCategory {
 				{Type: "rewards_earned", Label: "Rewards Earned"},
 				{Type: "refinery_complete", Label: "Refinery Complete"},
 				{Type: "blueprint_received", Label: "Blueprint Received"},
+				{Type: "telemetry_uec_balance_changed", Label: "UEC Balance Changed"},
 			},
 		},
 		{
@@ -153,6 +159,17 @@ func EventCategories() []EventCategory {
 				{Type: "party_member_joined", Label: "Member Joined"},
 				{Type: "party_member_left", Label: "Member Left"},
 				{Type: "party_disbanded", Label: "Party Disbanded"},
+			},
+		},
+		{
+			Name: "Telemetry",
+			Events: []EventCategoryEntry{
+				{Type: "telemetry_actor_spawn", Label: "Actor Spawn"},
+				{Type: "telemetry_actor_dead", Label: "Actor Dead"},
+				{Type: "telemetry_actor_enter_seat", Label: "Actor Enter Seat"},
+				{Type: "telemetry_actor_leave_seat", Label: "Actor Leave Seat"},
+				{Type: "telemetry_actor_respawn", Label: "Actor Respawn"},
+				{Type: "telemetry_actor_downed", Label: "Actor Downed"},
 			},
 		},
 	}

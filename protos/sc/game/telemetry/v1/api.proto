@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package sc.game.telemetry.v1;
+
+import "sc/game/telemetry/v1/types.proto";
+
+service GameTelemetryService {
+  rpc TelemetryStream ( .sc.game.telemetry.v1.TelemetryStreamRequest ) returns (stream .sc.game.telemetry.v1.TelemetryStreamResponse );
+  rpc TriggerGameAction ( .sc.game.telemetry.v1.TriggerGameActionRequest ) returns ( .sc.game.telemetry.v1.TriggerGameActionResponse );
+  rpc ListTriggerableActions ( .sc.game.telemetry.v1.ListTriggerableActionsRequest ) returns ( .sc.game.telemetry.v1.ListTriggerableActionsResponse );
+}
+
+message TelemetryStreamRequest {}
+
+message TelemetryStreamResponse {
+  .sc.game.telemetry.v1.FrameHeader header = 1;
+  .sc.game.telemetry.v1.VehicleFrame vehicle = 3;
+  .sc.game.telemetry.v1.WeaponsFrame weapons = 4;
+  .sc.game.telemetry.v1.EventsFrame events = 5;
+  .sc.game.telemetry.v1.ActorFrame actor = 6;
+  .sc.game.telemetry.v1.ForceFeedbackFrame force_feedback = 7;
+  .sc.game.telemetry.v1.TurretFrame turret = 8;
+  .sc.game.telemetry.v1.GameFrame game = 9;
+}
+
+message TriggerGameActionRequest {
+  string action_name = 1;
+  uint32 hold_ms = 2;
+}
+
+message TriggerGameActionResponse {
+  .sc.game.telemetry.v1.TriggerGameActionStatus status = 1;
+  string message = 2;
+}
+
+message ListTriggerableActionsRequest {}
+
+message TriggerableAction {
+  string action_name = 1;
+  string category = 2;
+  bool holdable = 3;
+}
+
+message ListTriggerableActionsResponse {
+  repeated .sc.game.telemetry.v1.TriggerableAction actions = 1;
+}
+
+enum TriggerGameActionStatus {
+  TRIGGER_GAME_ACTION_STATUS_UNSPECIFIED = 0;
+  TRIGGER_GAME_ACTION_STATUS_OK = 1;
+  TRIGGER_GAME_ACTION_STATUS_UNKNOWN_ACTION = 2;
+  TRIGGER_GAME_ACTION_STATUS_MAP_INACTIVE = 3;
+  TRIGGER_GAME_ACTION_STATUS_RATE_LIMITED = 4;
+  TRIGGER_GAME_ACTION_STATUS_FAILED = 5;
+  TRIGGER_GAME_ACTION_STATUS_HOLD_NOT_ALLOWED = 6;
+  TRIGGER_GAME_ACTION_STATUS_FILTERED = 7;
+}
+

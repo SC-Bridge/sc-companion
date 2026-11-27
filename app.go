@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,13 +18,17 @@ import (
 	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/SC-Bridge/sc-companion/internal/auth"
-	"github.com/SC-Bridge/sc-companion/internal/updater"
 	"github.com/SC-Bridge/sc-companion/internal/config"
 	"github.com/SC-Bridge/sc-companion/internal/events"
+	"github.com/SC-Bridge/sc-companion/internal/localapi"
 	"github.com/SC-Bridge/sc-companion/internal/logtailer"
+	"github.com/SC-Bridge/sc-companion/internal/otelexport"
 	"github.com/SC-Bridge/sc-companion/internal/store"
 	storesync "github.com/SC-Bridge/sc-companion/internal/sync"
+	"github.com/SC-Bridge/sc-companion/internal/telemetry"
+	telemetryv1 "github.com/SC-Bridge/sc-companion/internal/telemetry/pb/sc/game/telemetry/v1"
 	"github.com/SC-Bridge/sc-companion/internal/tray"
+	"github.com/SC-Bridge/sc-companion/internal/updater"
 )
 
 // App is the main application struct bound to the Wails frontend.
@@ -54,6 +59,20 @@ type App struct {
 	// Recent events buffer
 	eventsMu     sync.Mutex
 	recentEvents []EventEntry
+
+	// Live game telemetry (sc.game.telemetry.v1.GameTelemetryService) —
+	// confirmed working against LIVE with grpc.client.server.enabled=1 in
+	// user.cfg; see internal/telemetry and memory capsule
+	// sc-5.0-game-telemetry-grpc.
+	telemetryClient   *telemetry.Client
+	telemetryMu       sync.Mutex
+	telemetrySnap     telemetry.Snapshot
+	telemetryStateBus *telemetry.StateBus
+	telemetryRecorder *telemetry.Recorder
+	uecBalanceTracker *telemetry.UecBalanceTracker
+
+	// Generic OTLP export — off by default, see internal/otelexport.
+	otelExporter *otelexport.Exporter
 }
 
 // EventEntry is a frontend-friendly event representation.
@@ -237,6 +256,18 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.restartTailer(logPath)
 
+	// Live game telemetry — retries quietly in the background until CIG
+	// ships a build that registers the service.
+	a.startTelemetry(svcCtx)
+
+	// Local HTTP+WebSocket API for other local apps (SC-HUD, a future
+	// SteamDeck app) — reads whatever the above has already captured,
+	// requires no SC Bridge login.
+	a.startLocalAPI(svcCtx)
+
+	// Generic OTLP export — off by default; a no-op Start() when disabled.
+	a.startOTELExport(svcCtx)
+
 	// System tray
 	go systray.Run(a.onSystrayReady, nil)
 
@@ -266,10 +297,190 @@ func (a *App) startSync(ctx context.Context) {
 	slog.Info("API sync enabled (bearer token)")
 }
 
+// startTelemetry starts the background client for the game's local
+// GameTelemetryService gRPC server. It is safe to call even when the
+// service doesn't exist yet in the running game build — the client retries
+// quietly forever (see internal/telemetry).
+func (a *App) startTelemetry(ctx context.Context) {
+	cfg := telemetry.Config{
+		Enabled: a.cfg.TelemetryEnabled,
+		Host:    a.cfg.TelemetryHost,
+		Port:    a.cfg.TelemetryPort,
+	}
+	if cfg.Host == "" || cfg.Port == 0 {
+		def := telemetry.DefaultConfig()
+		if cfg.Host == "" {
+			cfg.Host = def.Host
+		}
+		if cfg.Port == 0 {
+			cfg.Port = def.Port
+		}
+	}
+
+	a.telemetryClient = telemetry.New(cfg, a.onTelemetryFrame, a.onTelemetryStatus)
+	go a.telemetryClient.Run(ctx)
+
+	// Continuous-state fan-out + bounded local history. A nil a.db (database
+	// failed to open) makes the recorder a no-op — it never blocks the rest
+	// of telemetry.
+	a.telemetryStateBus = telemetry.NewStateBus()
+	a.telemetryRecorder = telemetry.NewRecorder(a.db, telemetry.DefaultSnapshotInterval, telemetry.DefaultSnapshotRetention)
+	a.telemetryStateBus.Subscribe(a.telemetryRecorder.OnFrame)
+	go a.telemetryRecorder.Run(ctx)
+
+	a.uecBalanceTracker = telemetry.NewUecBalanceTracker()
+}
+
+// onTelemetryFrame stores the latest frame and pushes it to the frontend.
+func (a *App) onTelemetryFrame(frame *telemetryv1.TelemetryStreamResponse) {
+	snap := telemetry.FromFrame(frame)
+	a.telemetryMu.Lock()
+	a.telemetrySnap = snap
+	a.telemetryMu.Unlock()
+	wailsrt.EventsEmit(a.ctx, "telemetry", snap)
+
+	// Discrete telemetry occurrences (actor spawn/dead/seat/respawn) join the
+	// same bus Game.log-derived events use — same persistence, same sync
+	// allowlist, no new code path. Continuous state never goes here.
+	for _, evt := range telemetry.TranslateEvents(frame) {
+		a.bus.Publish(evt)
+	}
+
+	// uec_balance is continuous state, not a discrete occurrence — publish
+	// a change event only when it actually changes. See
+	// docs/telemetry-bridge/plans/07-sync-allowlist-telemetry-types.md.
+	if a.uecBalanceTracker != nil {
+		if evt, ok := a.uecBalanceTracker.Observe(frame); ok {
+			a.bus.Publish(evt)
+		}
+	}
+
+	// Continuous-state fan-out — local API (once built) and OTEL export
+	// subscribe here, independently of the in-memory snapshot above.
+	if a.telemetryStateBus != nil {
+		a.telemetryStateBus.Publish(frame)
+	}
+}
+
+// onTelemetryStatus is called whenever the telemetry connection state flips.
+func (a *App) onTelemetryStatus(connected bool) {
+	a.telemetryMu.Lock()
+	a.telemetrySnap.Connected = connected
+	a.telemetryMu.Unlock()
+	wailsrt.EventsEmit(a.ctx, "telemetry_status", connected)
+	slog.Info("game telemetry status changed", "connected", connected)
+}
+
+// GetTelemetrySnapshot returns the last known telemetry frame for the
+// frontend. Connected is false (and the rest zero-valued) when the local
+// GameTelemetryService isn't reachable — which, as of this writing, is
+// always, until CIG ships a PTU build that registers it.
+func (a *App) GetTelemetrySnapshot() telemetry.Snapshot {
+	a.telemetryMu.Lock()
+	defer a.telemetryMu.Unlock()
+	return a.telemetrySnap
+}
+
+// TriggerGameAction asks the game to trigger an allow-listed action (e.g. a
+// macro bound to a cockpit/HUD quick-action button). Returns an error if
+// the telemetry service isn't currently connected.
+func (a *App) TriggerGameAction(actionName string, holdMs uint32) (string, error) {
+	if a.telemetryClient == nil {
+		return "", fmt.Errorf("telemetry client not started")
+	}
+	resp, err := a.telemetryClient.TriggerAction(a.svcCtx, actionName, holdMs)
+	if err != nil {
+		return "", err
+	}
+	return resp.GetStatus().String(), nil
+}
+
+// ListTriggerableActions returns the actions the game currently allows
+// triggering remotely. Returns an error if the telemetry service isn't
+// currently connected.
+func (a *App) ListTriggerableActions() ([]TriggerableActionEntry, error) {
+	if a.telemetryClient == nil {
+		return nil, fmt.Errorf("telemetry client not started")
+	}
+	actions, err := a.telemetryClient.ListActions(a.svcCtx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TriggerableActionEntry, 0, len(actions))
+	for _, act := range actions {
+		out = append(out, TriggerableActionEntry{
+			ActionName: act.GetActionName(),
+			Category:   act.GetCategory(),
+			Holdable:   act.GetHoldable(),
+		})
+	}
+	return out, nil
+}
+
+// startLocalAPI starts the local HTTP+WebSocket server other local apps
+// read from. It requires no SC Bridge auth and degrades to "port
+// unavailable, not starting" (logged, never fatal) exactly like
+// startTelemetry does for an absent game service.
+func (a *App) startLocalAPI(ctx context.Context) {
+	var actionsClient localapi.ActionsClient
+	if a.telemetryClient != nil {
+		actionsClient = a.telemetryClient
+	}
+
+	srv := localapi.New(localapi.Config{
+		Enabled:                 a.cfg.LocalAPIEnabled,
+		Port:                    a.cfg.LocalAPIPort,
+		HazardousActionsEnabled: a.cfg.LocalAPIHazardousActionsEnabled,
+	}, localapi.Deps{
+		Snapshot: a.GetTelemetrySnapshot,
+		Events:   a.db.EventsSince,
+		Actions:  actionsClient,
+		EventBus: a.bus,
+		StateBus: a.telemetryStateBus,
+	})
+	go srv.Run(ctx)
+}
+
+// startOTELExport initializes the generic OTLP exporter and subscribes it
+// to both the discrete event bus and the continuous telemetry fan-out. A
+// no-op when OTELEnabled is false or no endpoint is configured — see
+// internal/otelexport.
+func (a *App) startOTELExport(ctx context.Context) {
+	a.otelExporter = otelexport.New(otelexport.Config{
+		Enabled:  a.cfg.OTELEnabled,
+		Endpoint: a.cfg.OTELEndpoint,
+		Headers:  a.cfg.OTELHeaders,
+	})
+	if err := a.otelExporter.Start(ctx); err != nil {
+		slog.Error("otel export: failed to start", "error", err)
+		return
+	}
+
+	a.bus.Subscribe(a.otelExporter.OnDiscreteEvent)
+	if a.telemetryStateBus != nil {
+		a.telemetryStateBus.Subscribe(a.otelExporter.OnStateFrame)
+	}
+}
+
+// TriggerableActionEntry is a frontend-friendly representation of a
+// triggerable game action.
+type TriggerableActionEntry struct {
+	ActionName string `json:"actionName"`
+	Category   string `json:"category"`
+	Holdable   bool   `json:"holdable"`
+}
+
 // shutdown is called when the app is closing.
 func (a *App) shutdown(ctx context.Context) {
 	if a.cancel != nil {
 		a.cancel()
+	}
+	if a.otelExporter != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := a.otelExporter.Shutdown(shutdownCtx); err != nil {
+			slog.Error("otel export: shutdown", "error", err)
+		}
+		cancel()
 	}
 	if a.eventLog != nil {
 		a.eventLog.Close()
