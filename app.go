@@ -43,6 +43,7 @@ type App struct {
 	trayCtrl     *tray.Controller
 	tailer       *logtailer.Tailer
 	tailerCancel context.CancelFunc
+	gameLogPath  string // Game.log being tailed; guarded by mu
 	mu           sync.Mutex
 
 	// Auth
@@ -256,8 +257,8 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.restartTailer(logPath)
 
-	// Live game telemetry — retries quietly in the background until CIG
-	// ships a build that registers the service.
+	// Live game telemetry — retries quietly in the background while the game
+	// is closed or has telemetry switched off.
 	a.startTelemetry(svcCtx)
 
 	// Local HTTP+WebSocket API for other local apps (SC-HUD, a future
@@ -303,9 +304,15 @@ func (a *App) startSync(ctx context.Context) {
 // quietly forever (see internal/telemetry).
 func (a *App) startTelemetry(ctx context.Context) {
 	cfg := telemetry.Config{
-		Enabled: a.cfg.TelemetryEnabled,
-		Host:    a.cfg.TelemetryHost,
-		Port:    a.cfg.TelemetryPort,
+		Enabled:    a.cfg.TelemetryEnabled,
+		Host:       a.cfg.TelemetryHost,
+		Port:       a.cfg.TelemetryPort,
+		Passphrase: a.cfg.TelemetryPassphrase,
+		ProfilePath: func() string {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return telemetry.ProfileAttributesPath(a.gameLogPath)
+		},
 	}
 	if cfg.Host == "" || cfg.Port == 0 {
 		def := telemetry.DefaultConfig()
@@ -649,6 +656,7 @@ func (a *App) restartTailer(path string) {
 	ctx, cancel := context.WithCancel(a.svcCtx)
 	a.tailer = tailer
 	a.tailerCancel = cancel
+	a.gameLogPath = path
 	go tailer.Run(ctx)
 	slog.Info("log tailer started", "path", path)
 }
