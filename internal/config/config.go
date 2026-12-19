@@ -25,6 +25,10 @@ type Config struct {
 	TelemetryEnabled bool   `yaml:"telemetry_enabled"`
 	TelemetryHost    string `yaml:"telemetry_host"`
 	TelemetryPort    int    `yaml:"telemetry_port"`
+	// TelemetryPassphrase overrides the passphrase read from the game
+	// profile (the one shown in the game's Options > Comms). Leave empty to
+	// read it from the profile of the channel whose Game.log is tailed.
+	TelemetryPassphrase string `yaml:"telemetry_passphrase"`
 
 	// LocalAPIEnabled toggles the local HTTP+WebSocket server other local
 	// apps (SC-HUD, a future SteamDeck app) read from. Bound to 127.0.0.1
