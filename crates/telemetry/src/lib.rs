@@ -9,9 +9,11 @@
 mod client;
 mod events;
 pub mod passphrase;
+mod snapshot;
 
 pub use client::{Client, Config, ConnectionState, Error};
 pub use events::{translate_events, UecBalanceTracker};
+pub use snapshot::Snapshot;
 
 /// The generated protobuf types and client.
 pub mod pb {

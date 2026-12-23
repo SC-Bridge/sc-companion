@@ -69,7 +69,11 @@ Each one is a PR and ships green on its own tests.
    - Changes from Go: the first batch goes as soon as sync starts, not 10 seconds later; and a 401 stops the loop until the player signs in again, where Go kept sending, and being refused, every 10 seconds.
    - Not ported: the Go client's `Heartbeat`, which nothing calls.
    - `cargo run -p sync --example probe -- https://staging.scbridge.app/api` sends one event with a made-up token; staging refuses it with 401, which checks HTTPS and the route without writing anything.
-5. **Local API.** The same routes and JSON as today, so SC-HUD and any other local client keep working.
+5. **Local API.** Done, in `crates/localapi` (axum), with the telemetry snapshot in `crates/telemetry`.
+   - The same routes, query rules, status codes and JSON keys as the Go build, including the Go-style keys of stored events (`ID`, `Type`, `DataJSON`) and of live events, the `{kind, source, payload}` envelope of `/v1/live`, and the nine hazardous actions behind a 10-second single-use token. The Go server tests are ported.
+   - Nothing reads this API yet: SC-HUD has no code calling it.
+   - Added: a request must address `127.0.0.1` or `localhost` in `Host`, and one carrying an `Origin` must come from a page on this PC. In the Go build any website open in a browser could send an ordinary action, such as lights or landing gear, and a site using DNS rebinding could read everything. Native clients send no `Origin` and are unaffected. A HUD served from another origin (a WebView2 app host, say) would need that origin allowed in config.
+   - Changes: the snapshot's `updatedAt` is UTC and `null` before the first frame (Go wrote local time, and `0001-01-01` before it). Expired arm tokens are cleared; Go kept them.
 6. **OTEL export.** Off by default, as today.
 7. **5.0 additions.**
    - Check that `crime_stat` arrives on 5.0 LIVE, and add it to the sync allowlist if it does.
