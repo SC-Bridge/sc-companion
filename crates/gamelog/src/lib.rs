@@ -5,8 +5,10 @@
 //! leaving). [`Tailer`] follows a live log file and feeds whole lines to a
 //! parser.
 
+mod detect;
 mod parser;
 mod tailer;
 
+pub use detect::{detect_game_log, is_log_file};
 pub use parser::Parser;
 pub use tailer::Tailer;

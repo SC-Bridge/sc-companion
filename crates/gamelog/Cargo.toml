@@ -9,3 +9,9 @@ description = "Star Citizen Game.log parser and tailer"
 companion-core = { path = "../companion-core" }
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 regex = "1.13.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
+[dev-dependencies]
+serde_json = "1.0.157"

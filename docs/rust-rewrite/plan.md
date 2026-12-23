@@ -57,11 +57,12 @@ Each one is a PR and ships green on its own tests.
    - `TriggerGameAction` and `ListTriggerableActions`.
    - Discrete game events and aUEC balance changes become `Event`s.
    - `cargo run -p telemetry --example live -- <Game.log> [seconds]` tries it against the running game.
-3. **Core.**
-   - The shared `Event` type is in place; still to come are the sync allowlist and dedup.
-   - The store, opening the existing database unchanged.
-   - Config read and written in the same YAML.
-   - Game.log detection.
+3. **Core.** Done. `cargo run -p gamelog --example check_data -- <copy of the data folder>` reads a real data folder the way the app will.
+   - Sync preferences: the same `sync-preferences.json`. In the Go build these are the only thing that decides syncing; its `SyncWorthyTypes` list is never read, so the Rust build drops it. The defaults gain `telemetry_uec_balance_changed`, which plan 07 of the telemetry bridge meant to sync but which never reached the defaults. A preferences file a player has already saved is left as it is, so for them it stays off until they turn it on.
+   - Dedup: the same 10-second window on type and data. Go's separate money coalescer is not ported: the parser already joins the two lines.
+   - Store: the same schema, and times written as Go writes them, since the database compares times as text. An event with no time of its own is stored at the time it was read; Go stored `0001-01-01`, which no time query returns. Checked on a copy of a real database: every row reads.
+   - Config: the same keys and defaults. The Go build reads `config.yaml` from whatever folder it was started in; this build keeps it in the data folder and reads the old one when the data folder has none. Secrets stay out of debug output.
+   - Game.log detection: the same five strategies in the same order. The running game is found through the Windows API, because the `wmic` the Go build asks is not present on newer Windows 11. The launcher log's doubled backslashes are undone, and `reg` runs without flashing a console window.
 4. **Sync and sign-in.** The same OAuth loopback flow and token storage, and the same batch payload to `/companion/events`.
 5. **Local API.** The same routes and JSON as today, so SC-HUD and any other local client keep working.
 6. **OTEL export.** Off by default, as today.

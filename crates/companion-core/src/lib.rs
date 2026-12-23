@@ -1,7 +1,22 @@
-//! Types shared by every part of the SC Bridge Companion.
+//! Types shared by every part of the SC Bridge Companion: the event, the
+//! local database, the config and the sync preferences.
+
+pub mod config;
+pub mod dedup;
+pub mod store;
+pub mod sync_prefs;
 
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The data folder: `%APPDATA%\SCBridge`, the same as the Go build.
+pub fn data_dir() -> PathBuf {
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        return PathBuf::from(app_data).join("SCBridge");
+    }
+    std::env::home_dir().unwrap_or_default().join(".scbridge")
+}
 
 /// Where an event was read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
