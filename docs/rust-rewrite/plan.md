@@ -1,0 +1,80 @@
+---
+description: Plan for rewriting sc-companion (and later SC-HUD's overlay) in Rust with a Slint UI, in PR-sized increments
+tags: [sc-companion, rust, slint, rewrite, telemetry, plan]
+audience: { human: 60, agent: 40 }
+purpose: { plan: 85, design: 15 }
+---
+
+# Plan: sc-companion in Rust
+
+## Why
+
+The Go + Wails companion spends almost all of its memory on the embedded web engine, not on its own work. Measured on the same PC with Star Citizen 5.0:
+
+| Build | Private memory | Processes |
+|---|---|---|
+| Go + Wails companion (Mar 2026 release, idle) | 387 MB | 7 (Go 25 MB, WebView2 ~362 MB) |
+| Rust + Slint spike, software renderer, live in flight, 536×460 | 5.5 MB | 1 |
+| The same at 2560×720 | 11.3 MB | 1 |
+| The same at 2560×720, every value changed 60×/s | 11.1 MB, under 1% CPU | 1 |
+
+Slint's default OpenGL renderer cost 174 MB in the same spike (the GPU driver's stack), so the app uses the software renderer.
+
+## Decisions already made
+
+- **Rust, with Slint for the UI**, drawn by Slint's software renderer. Slint is used under its royalty-free desktop licence. That licence requires the `AboutSlint` widget in an About screen and a "Made with Slint" badge on the download page.
+- **Three phases.** Phase 1 is the engine: telemetry, Game.log, local store, sync, local API and OTEL. Phase 2 is the front end; Gavin is designing it. Phase 3 folds SC-HUD's overlay in, as an option that can be switched on and off.
+- **Spooner Systems is a reference for what the game's data means**: fields, units, Game.log lines and setup steps. Its code, layouts and models are not copied, and our screens are our own design.
+- **The Go companion keeps shipping until the Rust build matches it.** Both live in this repository while the rewrite is in progress.
+- **Same data on disk and on the wire.** The Rust build opens the existing `%APPDATA%\SCBridge\companion.db` and `config.yaml`, and syncs to the same `/companion/events` API. An update keeps the player's history and sign-in.
+
+## Layout
+
+A Cargo workspace at the repository root, beside the Go module:
+
+| Crate | Holds | Replaces |
+|---|---|---|
+| `crates/gamelog` | Game.log parser and tailer | `internal/logtailer` |
+| `crates/telemetry` | GameTelemetryService client, passphrase discovery, frame-to-event translation | `internal/telemetry` |
+| `crates/companion-core` | Event type, sync allowlist, dedup, SQLite store, config, paths. Not named `core`, which clashes with Rust's standard library | `internal/events`, `internal/store`, `internal/config` |
+| `crates/sync` | SC Bridge sign-in and event sync | `internal/auth`, `internal/sync` |
+| `crates/localapi` | Local HTTP + WebSocket API | `internal/localapi` |
+| `crates/otel` | Optional OTLP export | `internal/otelexport` |
+| `app` | The Slint program: window, tray, updater | `main.go`, `app.go`, `frontend/`, `internal/tray`, `internal/updater` |
+
+## Increments
+
+Each one is a PR and ships green on its own tests.
+
+1. **Workspace and Game.log parser.** Done. Every pattern and the multi-line money and party notifications are ported, with tests on real 5.0 lines. `cargo run -p gamelog --example logtest -- <folder>` prints the same summary as the Go `cmd/logtest`; on three 5.0 logs both find the same 12 event types with the same counts.
+   - Fixed while porting: the Go tailer hands a line to the parser before its newline arrives, so a line written in two parts is parsed as two broken lines. The Rust tailer waits for the newline, and starts from the top when the game begins a new, shorter log.
+   - Found, not yet changed: the `nickname="` marker is on several lines per login, so three 5.0 sessions give 45 `player_login` events. Go's dedup hides some of them.
+   - Found, not yet matched: the 5.0 notifications `Joined hangar queue.` and `Invitation Declined`.
+2. **Telemetry client.** Done.
+   - Streaming with a bearer passphrase read from the channel's `attributes.xml`; the passphrase is never logged. XML escapes in it are undone, which the Go build also does.
+   - Reports four states for the UI instead of connected or not: connected, waiting, passphrase refused (`UNAUTHENTICATED` or `PERMISSION_DENIED`) and rate limited (`RESOURCE_EXHAUSTED`).
+   - Retries at 5 s, doubling to 60 s. Unlike the Go build, the wait goes back to 5 s after a connection that delivered frames, so a game restart is picked up quickly.
+   - `TriggerGameAction` and `ListTriggerableActions`.
+   - Discrete game events and aUEC balance changes become `Event`s.
+   - `cargo run -p telemetry --example live -- <Game.log> [seconds]` tries it against the running game.
+3. **Core.**
+   - The shared `Event` type is in place; still to come are the sync allowlist and dedup.
+   - The store, opening the existing database unchanged.
+   - Config read and written in the same YAML.
+   - Game.log detection.
+4. **Sync and sign-in.** The same OAuth loopback flow and token storage, and the same batch payload to `/companion/events`.
+5. **Local API.** The same routes and JSON as today, so SC-HUD and any other local client keep working.
+6. **OTEL export.** Off by default, as today.
+7. **5.0 additions.**
+   - Check that `crime_stat` arrives on 5.0 LIVE, and add it to the sync allowlist if it does.
+   - Record the first and last `uec_balance` of each session, so the next session can show money received while offline.
+   - Offer to switch on `server.game.telemetry.debug.displayinfo`, which turns on the performance and network stats.
+8. **App shell.** Tray, single instance, self-update, the About screen with `AboutSlint`. Screens follow Gavin's designs.
+9. **Overlay** (phase 3), designed separately once the companion ships.
+
+## Done when
+
+- The Rust build, installed over the Go build, starts with the player's existing history, settings and sign-in.
+- Every event type the Go build syncs, the Rust build syncs with the same payload.
+- Every local API route the Go build serves, the Rust build serves with the same JSON.
+- At idle the app uses under 30 MB private memory, measured the same way as the table above.
