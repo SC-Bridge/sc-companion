@@ -35,6 +35,18 @@ impl Tailer {
         Ok(())
     }
 
+    /// How far into the file the tailer has read, counting only whole lines.
+    pub fn offset(&self) -> u64 {
+        self.offset - self.partial.len() as u64
+    }
+
+    /// Carries on from an [`offset`](Self::offset) saved earlier, so lines
+    /// already handled are not handled again.
+    pub fn resume_at(&mut self, offset: u64) {
+        self.offset = offset;
+        self.partial.clear();
+    }
+
     /// Reads what has been written since the last call and returns the events
     /// it completed.
     pub fn poll(&mut self) -> io::Result<Vec<Event>> {
@@ -201,6 +213,22 @@ mod tests {
         let mut t = Tailer::new(&log.0);
         t.seek_to_last_session().unwrap();
         assert_eq!(t.offset, 0);
+    }
+
+    #[test]
+    fn resuming_skips_lines_already_read_but_not_a_half_line() {
+        let log = TempLog::new("resume");
+        log.replace(&format!("{LOGIN}{ARMISTICE}<2026-12-19T05:00:00.000Z> Added notification \"Entering Arm"));
+        let mut first = Tailer::new(&log.0);
+        assert_eq!(first.poll().unwrap().len(), 2);
+        let saved = first.offset();
+        assert_eq!(saved, (LOGIN.len() + ARMISTICE.len()) as u64);
+
+        log.append("istice Zone\"\r\n");
+        let mut second = Tailer::new(&log.0);
+        second.resume_at(saved);
+        let kinds: Vec<_> = second.poll().unwrap().into_iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, ["armistice_entered"]);
     }
 
     #[test]

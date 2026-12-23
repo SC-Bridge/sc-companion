@@ -1,0 +1,22 @@
+[package]
+name = "runtime"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Runs every part of the companion together: Game.log, telemetry, the database, sync and the local API"
+
+[[bin]]
+name = "companion-headless"
+path = "src/bin/companion-headless.rs"
+
+[dependencies]
+companion-core = { path = "../companion-core" }
+gamelog = { path = "../gamelog" }
+localapi = { path = "../localapi" }
+sync = { path = "../sync" }
+telemetry = { path = "../telemetry" }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "ansi", "env-filter", "std"] }

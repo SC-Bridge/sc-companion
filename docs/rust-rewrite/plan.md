@@ -39,6 +39,7 @@ A Cargo workspace at the repository root, beside the Go module:
 | `crates/companion-core` | Event type, sync allowlist, dedup, SQLite store, config, paths. Not named `core`, which clashes with Rust's standard library | `internal/events`, `internal/store`, `internal/config` |
 | `crates/sync` | SC Bridge sign-in and event sync | `internal/auth`, `internal/sync` |
 | `crates/localapi` | Local HTTP + WebSocket API | `internal/localapi` |
+| `crates/runtime` | Runs every part together; `companion-headless` runs it without a window | `startup()` in `app.go` |
 | `crates/otel` | Optional OTLP export | `internal/otelexport` |
 | `app` | The Slint program: window, tray, updater | `main.go`, `app.go`, `frontend/`, `internal/tray`, `internal/updater` |
 
@@ -74,13 +75,18 @@ Each one is a PR and ships green on its own tests.
    - Nothing reads this API yet: SC-HUD has no code calling it.
    - Added: a request must address `127.0.0.1` or `localhost` in `Host`, and one carrying an `Origin` must come from a page on this PC or from SC Bridge's own site (`https://scbridge.app`, `https://staging.scbridge.app`), which SC-HUD shows inside the game. Before this, any website open in a browser could send an ordinary action, such as lights or landing gear, and a site using DNS rebinding could read everything. Native clients send no `Origin` and are unaffected. The Go build gets the same check in PR 14.
    - Changes: the snapshot's `updatedAt` is UTC and `null` before the first frame (Go wrote local time, and `0001-01-01` before it). Expired arm tokens are cleared; Go kept them.
-6. **OTEL export.** Off by default, as today.
-7. **5.0 additions.**
+6. **Everything together, without a window.** Done, in `crates/runtime`, which the app shell will start.
+   - Joins the parts as the Go `App` does: Game.log and telemetry events go through dedup into the database, `events.log` (JSON lines, for WingmanAI) and `/v1/live`. Telemetry state is sampled every 5 seconds and kept for 24 hours. Events the preferences turn on sync to SC Bridge, and the local API serves it all.
+   - Change from Go: the Go build re-reads the current session from Game.log every time it starts, so a restart stores and syncs that session's events again. This build saves how far it has read, and the file's first line, which holds the launch time, and carries on from there when it is the same file. The first run after the switch still re-reads the last session once, as Go does.
+   - The game profile holding the 5.0 passphrase is found from Game.log once at start. Go looks again on each connection attempt, which matters only if the game moves between launches.
+   - `companion-headless [--sync] [--data-dir <folder>] [--api-port <port>]` runs it; sync is off unless asked. On a copy of a real data folder with the game closed, the release build follows Game.log, serves the local API, refuses a foreign web page with 403 and uses 6.9 MB of private memory (19.5 MB working set), against 387 MB for the Go app. The binary is 8.4 MB.
+7. **OTEL export.** Off by default, as today.
+8. **5.0 additions.**
    - Check that `crime_stat` arrives on 5.0 LIVE, and add it to the sync allowlist if it does.
    - Record the first and last `uec_balance` of each session, so the next session can show money received while offline.
    - Offer to switch on `server.game.telemetry.debug.displayinfo`, which turns on the performance and network stats.
-8. **App shell.** Tray, single instance, self-update, the About screen with `AboutSlint`. Screens follow Gavin's designs.
-9. **Overlay** (phase 3), designed separately once the companion ships.
+9. **App shell.** Tray, single instance, self-update, the About screen with `AboutSlint`. Screens follow Gavin's designs.
+10. **Overlay** (phase 3), designed separately once the companion ships.
 
 ## Done when
 
