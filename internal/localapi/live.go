@@ -18,8 +18,8 @@ const (
 	liveWriteTimeout     = 5 * time.Second
 )
 
-// upgrader has no origin restriction: this server only ever binds to
-// 127.0.0.1 (see Config), so there is no cross-origin boundary to enforce.
+// upgrader leaves origin checking to onlyThisPC, which has already refused
+// any page not served from this PC by the time a request gets here.
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
