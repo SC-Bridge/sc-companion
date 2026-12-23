@@ -63,7 +63,12 @@ Each one is a PR and ships green on its own tests.
    - Store: the same schema, and times written as Go writes them, since the database compares times as text. An event with no time of its own is stored at the time it was read; Go stored `0001-01-01`, which no time query returns. Checked on a copy of a real database: every row reads.
    - Config: the same keys and defaults. The Go build reads `config.yaml` from whatever folder it was started in; this build keeps it in the data folder and reads the old one when the data folder has none. Secrets stay out of debug output.
    - Game.log detection: the same five strategies in the same order. The running game is found through the Windows API, because the `wmic` the Go build asks is not present on newer Windows 11. The launcher log's doubled backslashes are undone, and `reg` runs without flashing a console window.
-4. **Sync and sign-in.** The same OAuth loopback flow and token storage, and the same batch payload to `/companion/events`.
+4. **Sync and sign-in.** Done, in `crates/sync`.
+   - Sign-in: the same loopback flow (random port on 127.0.0.1, 32-byte random state, 5-minute limit, on to `/companion/connected`) and the same `auth.json`, so a signed-in player stays signed in across the changeover. Requests other than the callback, such as a browser's favicon request, are answered 404 and don't end the sign-in.
+   - Sync: the same 100-event batches to `/companion/events`, with the same payload, the same bearer or `X-API-Key` header, and the same rule that types the preferences turn off are marked sent without being sent. HTTPS uses Windows' own TLS (native-tls), so no second TLS library is built in.
+   - Changes from Go: the first batch goes as soon as sync starts, not 10 seconds later; and a 401 stops the loop until the player signs in again, where Go kept sending, and being refused, every 10 seconds.
+   - Not ported: the Go client's `Heartbeat`, which nothing calls.
+   - `cargo run -p sync --example probe -- https://staging.scbridge.app/api` sends one event with a made-up token; staging refuses it with 401, which checks HTTPS and the route without writing anything.
 5. **Local API.** The same routes and JSON as today, so SC-HUD and any other local client keep working.
 6. **OTEL export.** Off by default, as today.
 7. **5.0 additions.**
