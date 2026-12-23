@@ -9,6 +9,8 @@
 //!   for 24 hours.
 //! - Events the sync preferences turn on go to SC Bridge, when asked to.
 //! - The local API serves all of it on 127.0.0.1.
+//! - When the player turns it on, every stored event and the live state go
+//!   to their own OpenTelemetry collector.
 //!
 //! One change from Go: the Go build re-reads the current play session from
 //! Game.log every time it starts, so a restart stores and syncs that
@@ -95,8 +97,18 @@ pub async fn run(opts: Options, stop: watch::Receiver<bool>) -> io::Result<()> {
     );
     let live = api.live();
 
+    let otel_cfg = otel::Config { enabled: cfg.otel_enabled, endpoint: cfg.otel_endpoint.clone(), headers: cfg.otel_headers.clone() };
+    let exporter = match otel::Exporter::start(&otel_cfg) {
+        Ok(exporter) => exporter.map(Arc::new),
+        Err(e) => {
+            tracing::error!(error = %e, "OTEL export is off");
+            None
+        }
+    };
+
     let mut tasks = tokio::task::JoinSet::new();
-    tasks.spawn(record_events(event_rx, store.clone(), opts.data_dir.join("events.log"), live.clone()));
+    let events_log = opts.data_dir.join("events.log");
+    tasks.spawn(record_events(event_rx, store.clone(), events_log, live.clone(), exporter.clone()));
 
     {
         // Reading Game.log is plain blocking file I/O, so it gets a thread.
@@ -106,7 +118,7 @@ pub async fn run(opts: Options, stop: watch::Receiver<bool>) -> io::Result<()> {
 
     match telemetry_client {
         Some(client) => {
-            tasks.spawn(run_telemetry(client, snapshot_tx, event_tx.clone(), live, stop.clone()));
+            tasks.spawn(run_telemetry(client, snapshot_tx, event_tx.clone(), live, exporter.clone(), stop.clone()));
             tasks.spawn(record_snapshots(store.clone(), snapshot_rx, stop.clone()));
         }
         None => tracing::info!("game telemetry is off in the config"),
@@ -144,6 +156,10 @@ pub async fn run(opts: Options, stop: watch::Receiver<bool>) -> io::Result<()> {
     stopped(stop).await;
     // Gives sync its last batch and the API its shutdown.
     let _ = tokio::time::timeout(Duration::from_secs(5), async { while tasks.join_next().await.is_some() {} }).await;
+    if let Some(exporter) = exporter {
+        // Flushing waits on the network, so not on the async runtime.
+        let _ = tokio::task::spawn_blocking(move || exporter.shutdown()).await;
+    }
     Ok(())
 }
 
@@ -157,7 +173,13 @@ fn credential(data_dir: &Path, cfg: &Config) -> Option<sync::Credential> {
     })
 }
 
-async fn record_events(mut events: mpsc::UnboundedReceiver<Event>, store: Arc<Store>, events_log: PathBuf, live: localapi::Live) {
+async fn record_events(
+    mut events: mpsc::UnboundedReceiver<Event>,
+    store: Arc<Store>,
+    events_log: PathBuf,
+    live: localapi::Live,
+    exporter: Option<Arc<otel::Exporter>>,
+) {
     let mut dedup = Deduplicator::new(DEFAULT_COOLDOWN);
     let mut log_file = std::fs::OpenOptions::new()
         .create(true)
@@ -184,6 +206,9 @@ async fn record_events(mut events: mpsc::UnboundedReceiver<Event>, store: Arc<St
             }
         }
         live.publish_event(&event);
+        if let Some(exporter) = &exporter {
+            exporter.event(&event);
+        }
         tracing::info!(kind = event.kind, source = event.source.as_str(), "event");
     }
 }
@@ -283,12 +308,16 @@ async fn run_telemetry(
     snapshots: watch::Sender<Snapshot>,
     events: mpsc::UnboundedSender<Event>,
     live: localapi::Live,
+    exporter: Option<Arc<otel::Exporter>>,
     stop: watch::Receiver<bool>,
 ) {
     let mut uec = UecBalanceTracker::new();
     let on_frame = |frame: telemetry::pb::TelemetryStreamResponse| {
         let snap = Snapshot::from_frame(&frame);
         live.publish_state(&snap);
+        if let Some(exporter) = &exporter {
+            exporter.state(&snap);
+        }
         snapshots.send_replace(snap);
         for event in telemetry::translate_events(&frame) {
             let _ = events.send(event);

@@ -1,0 +1,23 @@
+[package]
+name = "otel"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Optional OTLP export of every event and the live game state to the player's own collector"
+
+[features]
+# A fake collector for other crates' tests.
+testing = []
+
+[dependencies]
+companion-core = { path = "../companion-core" }
+telemetry = { path = "../telemetry" }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["logs", "metrics"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["logs", "metrics"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "logs", "metrics"] }
+# Named so an https collector works: HTTPS through Windows' own TLS, as sync does.
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }

@@ -112,3 +112,32 @@ async fn a_new_game_log_is_read_from_its_last_login() {
         "the second Entering line is within the dedup cooldown"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn otel_export_gets_every_stored_event() {
+    let (collector, got) = otel::testing::fake_collector();
+    let dir = TempDir::new("otel");
+    let log = dir.0.join("Game.log");
+    fs::write(&log, format!("{LOGIN}{ARMISTICE_IN}")).unwrap();
+    let data = dir.0.join("data");
+    fs::create_dir_all(&data).unwrap();
+    let cfg = Config {
+        log_path: log.display().to_string(),
+        telemetry_enabled: false,
+        local_api_enabled: false,
+        otel_enabled: true,
+        otel_endpoint: collector,
+        ..Config::default()
+    };
+    cfg.save(&data).unwrap();
+
+    // Stopping flushes the export, so the events are there once run ends.
+    run_until(&data, |s| s.total_events().unwrap() >= 2).await;
+
+    let got = got.lock().unwrap().clone();
+    let logs: Vec<_> = got.iter().filter(|r| r.path == "/v1/logs").collect();
+    assert!(!logs.is_empty(), "no log export arrived");
+    for kind in ["player_login", "armistice_entered"] {
+        assert!(logs.iter().any(|r| r.body_has(kind)), "{kind} was not exported");
+    }
+}
