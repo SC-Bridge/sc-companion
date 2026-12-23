@@ -47,3 +47,6 @@ sc-companion
 .codereview/
 codereview.md
 frontend/package.json.md5
+
+# Rust
+/target/

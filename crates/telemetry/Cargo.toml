@@ -1,0 +1,26 @@
+[package]
+name = "telemetry"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Client for Star Citizen's local GameTelemetryService"
+
+[dependencies]
+companion-core = { path = "../companion-core" }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std", "serde"] }
+prost = "0.14.6"
+quick-xml = "0.43.0"
+serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1.55.0", features = ["time"] }
+tonic = "0.14.11"
+tonic-prost = "0.14.11"
+tracing = "0.1.45"
+
+[dev-dependencies]
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "sync"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+
+[build-dependencies]
+protox = "0.10.0"
+tonic-prost-build = "0.14.11"
