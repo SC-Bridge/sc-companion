@@ -8,6 +8,7 @@ package otelexport
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,6 +56,22 @@ func New(cfg Config) *Exporter {
 	return &Exporter{cfg: cfg, gauges: make(map[string]otelmetric.Float64Gauge)}
 }
 
+// collectorBase turns the configured endpoint into the collector's base URL,
+// as OTEL_EXPORTER_OTLP_ENDPOINT is meant: a trailing "/", "/v1/logs" or
+// "/v1/metrics" is removed, and Start adds each signal's own path back. The
+// SDK's WithEndpointURL uses a URL's path as it is, so passing the endpoint
+// straight to both exporters sent logs and metrics alike to "/" for a base
+// URL, or both to one signal's path.
+func collectorBase(endpoint string) string {
+	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	for _, signal := range []string{"/v1/logs", "/v1/metrics"} {
+		if trimmed, ok := strings.CutSuffix(base, signal); ok {
+			return trimmed
+		}
+	}
+	return base
+}
+
 // Start initializes the OTLP log and metric pipelines, using the Go
 // OpenTelemetry SDK's own standard HTTP exporters and batch
 // processor/periodic reader — no bespoke retry or queueing logic here, by
@@ -66,9 +83,10 @@ func (e *Exporter) Start(ctx context.Context) error {
 	}
 
 	res := resource.Default()
+	base := collectorBase(e.cfg.Endpoint)
 
 	logExp, err := otlploghttp.New(ctx,
-		otlploghttp.WithEndpointURL(e.cfg.Endpoint),
+		otlploghttp.WithEndpointURL(base+"/v1/logs"),
 		otlploghttp.WithHeaders(e.cfg.Headers),
 	)
 	if err != nil {
@@ -81,7 +99,7 @@ func (e *Exporter) Start(ctx context.Context) error {
 	e.logger = e.loggerProvider.Logger("sc-companion")
 
 	metricExp, err := otlpmetrichttp.New(ctx,
-		otlpmetrichttp.WithEndpointURL(e.cfg.Endpoint),
+		otlpmetrichttp.WithEndpointURL(base+"/v1/metrics"),
 		otlpmetrichttp.WithHeaders(e.cfg.Headers),
 	)
 	if err != nil {
