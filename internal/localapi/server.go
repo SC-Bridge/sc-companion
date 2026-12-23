@@ -20,8 +20,8 @@ import (
 
 // Config controls the local API server. The bind address is deliberately
 // not configurable — see docs/telemetry-bridge/design.md § Constraints:
-// loopback-only is what makes "no authentication" a sound call rather than
-// an oversight.
+// loopback-only, together with onlyThisPC's Host and Origin check, is what
+// makes "no authentication" a sound call rather than an oversight.
 type Config struct {
 	Enabled                 bool
 	Port                    int
@@ -81,7 +81,7 @@ func New(cfg Config, deps Deps) *Server {
 
 	s.httpServer = &http.Server{
 		Addr:    fmt.Sprintf("127.0.0.1:%d", cfg.Port),
-		Handler: mux,
+		Handler: s.onlyThisPC(mux),
 	}
 	return s
 }
