@@ -12,10 +12,11 @@
 //! - `GET /v1/live`: a WebSocket of every event and state update.
 //!
 //! It listens on 127.0.0.1 only and has no sign-in. One addition over the
-//! Go build: requests must name this PC in `Host`, and a request from a web
-//! page must come from a page on this PC. Without that, any website open in
-//! a browser could trigger ordinary game actions, and a website using DNS
-//! rebinding could read everything.
+//! Go build until its PR 14: requests must name this PC in `Host`, and a
+//! request from a web page must come from a page on this PC or from SC
+//! Bridge's own site, which SC-HUD shows inside the game. Without that, any
+//! website open in a browser could trigger ordinary game actions, and a
+//! website using DNS rebinding could read everything.
 
 mod actions;
 mod live;
@@ -125,6 +126,10 @@ pub(crate) fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 
+/// Web origins, other than pages on this PC, allowed to call the API: SC
+/// Bridge itself, as SC-HUD shows it inside the game.
+const TRUSTED_SITES: &[&str] = &["https://scbridge.app", "https://staging.scbridge.app"];
+
 fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "[::1]")
 }
@@ -143,12 +148,12 @@ async fn only_this_pc<A: Actions>(State(s): State<Arc<Shared<A>>>, request: Requ
         return error(StatusCode::FORBIDDEN, "requests must be addressed to 127.0.0.1 or localhost");
     }
     if let Some(origin) = headers.get(header::ORIGIN) {
-        let origin_ok = origin
-            .to_str()
-            .ok()
-            .and_then(|o| o.split_once("://"))
-            .map(|(_, rest)| rest.rsplit_once(':').map_or(rest, |(host, _)| host))
-            .is_some_and(is_loopback_host);
+        let origin = origin.to_str().unwrap_or_default();
+        let origin_ok = TRUSTED_SITES.contains(&origin)
+            || origin
+                .split_once("://")
+                .map(|(_, rest)| rest.rsplit_once(':').map_or(rest, |(host, _)| host))
+                .is_some_and(is_loopback_host);
         if !origin_ok {
             return error(StatusCode::FORBIDDEN, "requests from web pages must come from a page on this PC");
         }

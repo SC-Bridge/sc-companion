@@ -199,8 +199,18 @@ async fn web_pages_from_elsewhere_are_refused() {
     let body = serde_json::json!({"action_name": "v_lights_on"}).to_string();
     let foreign = api.http.post(api.url("/v1/actions/trigger")).header("Origin", "https://evil.example").body(body.clone());
     assert_eq!(foreign.send().await.unwrap().status(), 403);
-    let local = api.http.post(api.url("/v1/actions/trigger")).header("Origin", "http://localhost:5173").body(body);
+    let local = api.http.post(api.url("/v1/actions/trigger")).header("Origin", "http://localhost:5173").body(body.clone());
     assert_eq!(local.send().await.unwrap().status(), 200);
+    for (origin, want) in [
+        ("https://scbridge.app", 200),
+        ("https://staging.scbridge.app", 200),
+        ("https://scbridge.app.evil.example", 403),
+        ("http://scbridge.app", 403),
+        ("null", 403),
+    ] {
+        let req = api.http.post(api.url("/v1/actions/trigger")).header("Origin", origin).body(body.clone());
+        assert_eq!(req.send().await.unwrap().status(), want, "Origin {origin}");
+    }
 }
 
 async fn connect_live(api: &Running) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {

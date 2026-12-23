@@ -72,7 +72,7 @@ Each one is a PR and ships green on its own tests.
 5. **Local API.** Done, in `crates/localapi` (axum), with the telemetry snapshot in `crates/telemetry`.
    - The same routes, query rules, status codes and JSON keys as the Go build, including the Go-style keys of stored events (`ID`, `Type`, `DataJSON`) and of live events, the `{kind, source, payload}` envelope of `/v1/live`, and the nine hazardous actions behind a 10-second single-use token. The Go server tests are ported.
    - Nothing reads this API yet: SC-HUD has no code calling it.
-   - Added: a request must address `127.0.0.1` or `localhost` in `Host`, and one carrying an `Origin` must come from a page on this PC. In the Go build any website open in a browser could send an ordinary action, such as lights or landing gear, and a site using DNS rebinding could read everything. Native clients send no `Origin` and are unaffected. A HUD served from another origin (a WebView2 app host, say) would need that origin allowed in config.
+   - Added: a request must address `127.0.0.1` or `localhost` in `Host`, and one carrying an `Origin` must come from a page on this PC or from SC Bridge's own site (`https://scbridge.app`, `https://staging.scbridge.app`), which SC-HUD shows inside the game. Before this, any website open in a browser could send an ordinary action, such as lights or landing gear, and a site using DNS rebinding could read everything. Native clients send no `Origin` and are unaffected. The Go build gets the same check in PR 14.
    - Changes: the snapshot's `updatedAt` is UTC and `null` before the first frame (Go wrote local time, and `0001-01-01` before it). Expired arm tokens are cleared; Go kept them.
 6. **OTEL export.** Off by default, as today.
 7. **5.0 additions.**
